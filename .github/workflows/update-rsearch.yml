@@ -1,0 +1,162 @@
+name: Update RSearch Formula
+
+on:
+  schedule:
+    - cron: '30 */6 * * *'
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Optional RSearch release tag (defaults to latest release)
+        required: false
+        default: ''
+
+permissions:
+  contents: write
+
+jobs:
+  update:
+    name: Sync Formula with RSearch Release
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout tap repository
+        uses: actions/checkout@v4
+
+      - name: Fetch release and update Formula/rsearch.rb
+        id: sync
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          INPUT_TAG: ${{ inputs.tag }}
+        run: |
+          python3 - <<'PY'
+          import json
+          import os
+          import re
+          import urllib.request
+
+          input_tag = os.environ.get("INPUT_TAG", "").strip()
+          if input_tag:
+              api_url = f"https://api.github.com/repos/St4nleyX/RSearch/releases/tags/{input_tag}"
+          else:
+              api_url = "https://api.github.com/repos/St4nleyX/RSearch/releases/latest"
+
+          req = urllib.request.Request(
+              api_url,
+              headers={"Accept": "application/vnd.github+json", "User-Agent": "homebrew-tap-sync"},
+          )
+          with urllib.request.urlopen(req, timeout=30) as resp:
+              release = json.loads(resp.read().decode("utf-8"))
+
+          tag = release["tag_name"]
+          version = re.sub(r"^v", "", tag)
+          assets_by_name = {a["name"]: a for a in release.get("assets", [])}
+
+          targets = [
+              "rsearch-aarch64-apple-darwin.tar.gz",
+              "rsearch-aarch64-unknown-linux-gnu.tar.gz",
+              "rsearch-x86_64-unknown-linux-gnu.tar.gz",
+          ]
+
+          shas = {}
+          for name in targets:
+              asset = assets_by_name.get(name)
+              if not asset:
+                  raise SystemExit(f"Missing release asset: {name}")
+              digest = asset.get("digest", "")
+              if digest.startswith("sha256:"):
+                  shas[name] = digest.split(":", 1)[1]
+              else:
+                  sha_asset = assets_by_name.get(f"{name}.sha256")
+                  if not sha_asset:
+                      raise SystemExit(f"Missing sha256 for {name}")
+                  sha_req = urllib.request.Request(
+                      sha_asset["browser_download_url"],
+                      headers={"User-Agent": "homebrew-tap-sync"},
+                  )
+                  with urllib.request.urlopen(sha_req, timeout=30) as sresp:
+                      shas[name] = sresp.read().decode("utf-8").strip().split()[0]
+
+          base = f"https://github.com/St4nleyX/RSearch/releases/download/{tag}"
+          formula = f'''class Rsearch < Formula
+            desc "Portable single-binary metasearch and page-reader CLI for AI agents"
+            homepage "https://github.com/St4nleyX/RSearch"
+            version "{version}"
+            license "AGPL-3.0-or-later"
+
+            on_macos do
+              on_arm do
+                url "{base}/rsearch-aarch64-apple-darwin.tar.gz"
+                sha256 "{shas["rsearch-aarch64-apple-darwin.tar.gz"]}"
+              end
+            end
+
+            on_linux do
+              on_arm do
+                url "{base}/rsearch-aarch64-unknown-linux-gnu.tar.gz"
+                sha256 "{shas["rsearch-aarch64-unknown-linux-gnu.tar.gz"]}"
+              end
+              on_intel do
+                url "{base}/rsearch-x86_64-unknown-linux-gnu.tar.gz"
+                sha256 "{shas["rsearch-x86_64-unknown-linux-gnu.tar.gz"]}"
+              end
+            end
+
+            def install
+              bin.install "rsearch"
+              pkgshare.install "SKILL.md" if File.exist?("SKILL.md")
+              doc.install "README.md" if File.exist?("README.md")
+              doc.install "NOTICE" if File.exist?("NOTICE")
+            end
+
+            def caveats
+              <<~EOS
+                To install the bundled AI agent skill (e.g. for pi):
+                  mkdir -p ~/.pi/agent/skills/rsearch
+                  cp #{{opt_pkgshare}}/SKILL.md ~/.pi/agent/skills/rsearch/SKILL.md
+              EOS
+            end
+
+            test do
+              assert_match "rsearch", shell_output("#{{bin}}/rsearch --version")
+              assert_match "wikipedia", shell_output("#{{bin}}/rsearch engines")
+            end
+          end
+          '''
+
+          # Strip the 10-space YAML indentation
+          lines = [line[10:] if line.startswith(" " * 10) else line for line in formula.splitlines()]
+          rendered = "\n".join(lines).rstrip() + "\n"
+
+          with open("Formula/rsearch.rb", "r", encoding="utf-8") as f:
+              current = f.read()
+
+          changed = "true" if current != rendered else "false"
+          if changed == "true":
+              with open("Formula/rsearch.rb", "w", encoding="utf-8") as f:
+                  f.write(rendered)
+
+          with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as out:
+              out.write(f"changed={changed}\n")
+              out.write(f"tag={tag}\n")
+
+          summary_path = os.environ.get("GITHUB_STEP_SUMMARY")
+          if summary_path:
+              with open(summary_path, "a", encoding="utf-8") as s:
+                  s.write("### Homebrew Tap Sync\n\n")
+                  s.write(f"- Target RSearch release: `{tag}`\n")
+                  s.write(f"- Formula updated: `{changed}`\n")
+          PY
+
+      - name: Validate Ruby syntax
+        run: ruby -c Formula/rsearch.rb
+
+      - name: Commit and push updated formula
+        if: steps.sync.outputs.changed == 'true'
+        env:
+          TAG: ${{ steps.sync.outputs.tag }}
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add Formula/rsearch.rb
+          git commit -m "rsearch ${TAG}"
+          git push origin main
