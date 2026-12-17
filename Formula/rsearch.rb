@@ -7,18 +7,18 @@ class Rsearch < Formula
   on_macos do
     on_arm do
       url "https://github.com/St4nleyX/RSearch/releases/download/v0.1.0-rustxng-0.40.1/rsearch-aarch64-apple-darwin.tar.gz"
-      sha256 "19077614896d5adff0a181bcbda5da89aade405e83e67ee3afd78485bdca5828"
+      sha256 "d380664fb68b67e6e1da06edd937788600948e5acd1f07e5a22cf5af7119ba2d"
     end
   end
 
   on_linux do
     on_arm do
       url "https://github.com/St4nleyX/RSearch/releases/download/v0.1.0-rustxng-0.40.1/rsearch-aarch64-unknown-linux-gnu.tar.gz"
-      sha256 "df9986a597e3587539db78a30a7547ad547892489c723976078756f81fb2c7b5"
+      sha256 "f776e94f17293384ba2a4424fc0984cdb4ab61fcce6820358f445174056a46c2"
     end
     on_intel do
       url "https://github.com/St4nleyX/RSearch/releases/download/v0.1.0-rustxng-0.40.1/rsearch-x86_64-unknown-linux-gnu.tar.gz"
-      sha256 "bfd608121cfebfc7cbb4d3f84894425b959d2ae0d734b76948219a33fb49278b"
+      sha256 "ac9201b4be5cab17989051f957983ee1340a278f161772c2a499550c82cb79c4"
     end
   end
 
